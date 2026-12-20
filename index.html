@@ -78,7 +78,7 @@
     </svg>
     <div class="readout" id="readout">
       <div class="note" id="noteName">--</div>
-      <div class="string-label" id="stringLabel">「スタート」を押してください</div>
+      <div class="string-label" id="stringLabel">マイクを準備しています…</div>
       <div class="nums">
         <div>ずれ <b id="centsText">--</b> セント</div>
         <div>周波数 <b id="freqText">--</b> Hz</div>
@@ -91,8 +91,8 @@
   <div class="strings" id="stringButtons"></div>
   <p class="hint">「自動」は鳴っている弦を自動で判定します。弦を選ぶと、その弦の近くの音だけを探すので、低音弦の取り違え（オクターブ誤り）が起きなくなります。</p>
 
-  <button class="start" id="startBtn">スタート（マイクを使う）</button>
   <div class="err" id="errText"></div>
+  <button class="start" id="retryBtn" hidden>タップしてマイクを開始</button>
 
   <!-- ===== 設定 ===== -->
   <fieldset>
@@ -125,8 +125,8 @@
     <p class="hint">周りが静かなのに針が動くときは右へ、弦を弾いても反応しないときは左へ動かします。</p>
   </fieldset>
 
-  <!-- ===== テスト信号（PCでの動作確認用） ===== -->
-  <fieldset>
+  <!-- ===== テスト信号（開発用。通常は非表示。URLの末尾に ?test を付けると表示） ===== -->
+  <fieldset id="testBox" hidden>
     <legend>テスト信号（ギターなしで動作確認）</legend>
     <div class="row">
       <label for="testString">鳴らす弦</label>
@@ -424,7 +424,7 @@ function ensureContext() {
 async function startMic() {
   stopAll();
   ensureContext();
-  await ctx.resume();
+  ctx.resume();   // 待たない（画面に触れるまで開始できないブラウザでは、ここで止まってしまうため）
   try {
     mediaStream = await navigator.mediaDevices.getUserMedia({
       // スマホや会議用の「音声加工」を切る。これが入っていると楽器の音が変わってしまう
@@ -486,27 +486,47 @@ function stopAll() {
   mode = "off";
   smoother.reset();
   keepScreenOn(false);
-  $("startBtn").textContent = "スタート（マイクを使う）";
-  $("startBtn").classList.remove("running");
   $("testBtn").textContent = "テスト信号で開始";
 }
 function afterStart() {
   $("errText").textContent = "";
   keepScreenOn(true);
-  if (mode === "mic") { $("startBtn").textContent = "停止"; $("startBtn").classList.add("running"); }
+  $("retryBtn").hidden = true;
   if (mode === "test") { $("testBtn").textContent = "テスト信号を停止"; }
   $("stringLabel").textContent = mode === "mic" ? "弦を1本ずつ弾いてください" : "テスト信号を解析中";
 }
 function showError(e) {
   let msg = "マイクを使えませんでした（" + (e && e.name ? e.name : e) + "）。\n";
-  if (e && e.name === "NotAllowedError") msg += "ブラウザのアドレス欄の左にある鍵（またはカメラ・マイク）マークから、マイクを「許可」にしてページを再読み込みしてください。";
-  else if (e && e.name === "NotFoundError") msg += "PCにマイクが見つかりません。マイク付きイヤホンやWebカメラをつなぐか、下の「テスト信号」で確認してください。";
+  if (e && e.name === "NotAllowedError") msg += "マイクの使用が許可されていません。Androidの「設定」→「アプリ」→「Chrome」→「権限」→「マイク」で許可するか、ブラウザのアドレス欄の左のマークからマイクを「許可」にしてください。";
+  else if (e && e.name === "NotFoundError") msg += "マイクが見つかりません。";
   else if (!window.isSecureContext) msg += "このページの開き方ではマイクが使えません。説明書の「うまくいかないとき」の方法で開いてください。";
   $("errText").textContent = msg;
+  $("retryBtn").hidden = false;
+  $("stringLabel").textContent = "";
 }
 
-$("startBtn").addEventListener("click", () => (mode === "mic" ? stopAll() : startMic()));
-$("testBtn").addEventListener("click", () => (mode === "test" ? stopAll() : startTest()));
+$("testBtn").addEventListener("click", () => (mode === "test" ? startMic() : startTest()));
+$("retryBtn").addEventListener("click", () => startMic());
+if (new URLSearchParams(location.search).has("test")) $("testBox").hidden = false;
+
+// ---------------- 起動と同時にマイクを開始する ----------------
+// ブラウザによっては、画面に一度触れるまで音の処理を始められない決まりがあります。
+// その場合は「タップしてマイクを開始」ボタンを出し、画面のどこかに触れたら開始します。
+function checkRunning() {
+  if (mode === "mic" && ctx && ctx.state !== "running") {
+    $("retryBtn").hidden = false;
+    $("stringLabel").textContent = "画面をタップすると開始します";
+  }
+}
+document.addEventListener("pointerdown", async () => {
+  if (ctx && ctx.state !== "running") { await ctx.resume(); if (ctx.state === "running" && mode === "mic") afterStart(); }
+}, { capture: true });
+// アプリを裏に回したらマイクを止め、戻ったら自動で再開する（電池の節約と、マイク使用中表示を消すため）
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") { if (mode === "mic") stopAll(); }
+  else if (mode === "off" && $("testBox").hidden) startMic();
+});
+startMic().then(() => setTimeout(checkRunning, 300));
 
 // ---------------- 解析ループ ----------------
 let displayCents = 0;        // 針の表示位置（なめらかに動かすための値）
