@@ -60,6 +60,17 @@
   .level > div { height: 100%; width: 0; background: var(--ok); }
   .err { color: var(--bad); font-size: 14px; margin-top: 10px; min-height: 1em; white-space: pre-wrap; }
   .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--muted); }
+  /* ===== チューニングが合ったときのメロイックサイン演出 ===== */
+  #fxLayer { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 50; }
+  .horns { position: absolute; font-size: 56px; line-height: 1; will-change: transform, opacity;
+    animation: hornsPop var(--dur, 1300ms) cubic-bezier(.2,.8,.3,1) both; }
+  @keyframes hornsPop {
+    0%   { transform: translate(-50%, -50%) scale(0) rotate(0deg); opacity: 0; }
+    18%  { transform: translate(calc(-50% + var(--dx) * .45), calc(-50% + var(--dy) * .45)) scale(1.35) rotate(var(--rot)); opacity: 1; }
+    32%  { transform: translate(calc(-50% + var(--dx) * .6),  calc(-50% + var(--dy) * .6))  scale(.95) rotate(var(--rot)); opacity: 1; }
+    100% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy) - 90px)) scale(1) rotate(calc(var(--rot) * 1.6)); opacity: 0; }
+  }
+  .horns.big { font-size: 96px; }
 </style>
 </head>
 <body>
@@ -91,6 +102,7 @@
   <div class="strings" id="stringButtons"></div>
   <p class="hint">「自動」は鳴っている弦を自動で判定します。弦を選ぶと、その弦の近くの音だけを探すので、低音弦の取り違え（オクターブ誤り）が起きなくなります。</p>
 
+  <div id="fxLayer"></div>
   <div class="err" id="errText"></div>
   <button class="start" id="retryBtn" hidden>タップしてマイクを開始</button>
 
@@ -574,7 +586,7 @@ function render(now) {
   }
   const voiced = now - lastVoicedAt < HOLD_MS && mode !== "off";
   $("readout").classList.toggle("dim", !voiced && lastVoicedAt > 0);
-  if (!voiced) { if (mode !== "off" && lastVoicedAt > 0) $("stateText").textContent = ""; smoother.reset(); }
+  if (!voiced) { if (mode !== "off" && lastVoicedAt > 0) $("stateText").textContent = ""; smoother.reset(); fxArmed = true; inTuneSince = 0; }
   // 針をなめらかに動かす（指数移動平均）
   displayCents += (targetCents - displayCents) * (voiced ? 0.25 : 0.05);
   $("needle").style.transform = `rotate(${centsToDeg(displayCents)}deg)`;
@@ -605,11 +617,49 @@ function showPitch(f, r) {
   else { st.textContent = c > 50 ? "▼ かなり高い" : "▼ 高い"; st.style.color = "var(--warn)"; }
   $("needle").setAttribute("stroke", Math.abs(c) <= 3 ? "#34c759" : "#ff453a");
   refreshStringButtons(idx);
+  checkTunedFx(c, idx, performance.now());
   $("debugText").textContent = mode === "test"
     ? `入れた音 ${testFreq().toFixed(3)} Hz ／ 推定 ${f.toFixed(3)} Hz ／ 誤差 ${centsBetween(f, testFreq()).toFixed(2)} セント ／ 明瞭さ ${r.clarity.toFixed(2)} ／ ${ctx.sampleRate} Hz`
     : `明瞭さ ${r.clarity.toFixed(2)} ／ サンプリング ${ctx.sampleRate} Hz`;
 }
 requestAnimationFrame(render);
+
+// ---------------- メロイックサインの演出 ----------------
+const HOLD_IN_TUNE_MS = 2000;  // ±3セント以内にこの時間とどまったら「合った」とみなす
+const REARM_CENTS = 10;        // 一度出たら、±10セント以上ずれるまで次は出さない
+let inTuneSince = 0, fxArmed = true, fxString = -1, fxCount = 0;
+function burstHorns() {
+  fxCount++;
+  const layer = $("fxLayer");
+  const box = $("meterBox").getBoundingClientRect();
+  const cx = box.left + box.width / 2, cy = box.top + box.height * 0.42;
+  const ANGLES = [-90];   // 真ん中の大きな1個だけ
+  const n = ANGLES.length;
+  for (let i = 0; i < n; i++) {
+    const el = document.createElement("span");
+    el.className = "horns" + (i === 0 ? " big" : "");
+    el.textContent = "🤘";
+    const ang = ANGLES[i] * Math.PI / 180;
+    const dist = i === 0 ? 30 : 130 + Math.random() * 30;
+    el.style.left = cx + "px"; el.style.top = cy + "px";
+    el.style.setProperty("--dx", Math.cos(ang) * dist + "px");
+    el.style.setProperty("--dy", Math.sin(ang) * dist + "px");
+    el.style.setProperty("--rot", (Math.random() * 40 - 20) + "deg");
+    el.style.setProperty("--dur", (1100 + Math.random() * 500) + "ms");
+    el.style.animationDelay = (i === 0 ? 0 : Math.random() * 120) + "ms";
+    el.addEventListener("animationend", () => el.remove());
+    layer.appendChild(el);
+  }
+  if (navigator.vibrate) navigator.vibrate(40);
+}
+function checkTunedFx(cents, stringIdx, now) {
+  if (stringIdx !== fxString) { fxString = stringIdx; fxArmed = true; inTuneSince = 0; }
+  if (Math.abs(cents) >= REARM_CENTS) fxArmed = true;
+  if (Math.abs(cents) <= 3) {
+    if (!inTuneSince) inTuneSince = now;
+    if (fxArmed && now - inTuneSince >= HOLD_IN_TUNE_MS) { fxArmed = false; burstHorns(); }
+  } else inTuneSince = 0;
+}
 
 // ---------------- チューニング中は画面が消えないようにする ----------------
 let wakeLock = null;
