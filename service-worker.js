@@ -1,7 +1,7 @@
 // サービスワーカー：アプリのファイルをスマホ内に保存し、オフラインでもそこから表示する。
 // ★改良版を公開するときは、下の番号（v1）を v2、v3… と1つ上げてください。
 //   番号が変わると、スマホは次にオンラインで開いたときに新しいファイルを取り込みます。
-const CACHE_NAME = "guitar-tuner-v4";
+const CACHE_NAME = "guitar-tuner-v5";
 
 const FILES = [
   "./",
@@ -18,11 +18,11 @@ self.addEventListener("install", (event) => {
   self.skipWaiting();
 });
 
-// 新しい版に切り替わったとき：古い保存分を消す
+// 新しい版に切り替わったとき：日本語版の古い保存分だけを消す（英語版・ドイツ語版の保存分は残す）
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => /^guitar-tuner-v\d+$/.test(k) && k !== CACHE_NAME).map((k) => caches.delete(k)))
     ).then(() => self.clients.claim())
   );
 });
